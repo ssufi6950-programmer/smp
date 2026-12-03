@@ -180,6 +180,36 @@ final class PortalCatalogStore
             ORDER BY a.agency_name,s.code,l.erp_agency_id";
         return $this->pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
     }
+    /** Approved public projects with their exact, source-specific ERP head/subhead scopes. */
+    public function publicAgencyPerformanceProjects():array
+    {
+        $sql='SELECT DISTINCT p.slug,p.name,m.erp_source_id,s.code,m.erp_head_id,m.erp_subhead_id'
+            .' FROM erp_project_mappings m'.ErpVisibility::joins()
+            .' WHERE '.ErpVisibility::mappingSql().' AND s.code IN (\'SGC\',\'ZALMI\')';
+        $projects=[];
+        foreach($this->pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) as$row){
+            $slug=(string)$row['slug'];
+            $projects[$slug]??=['slug'=>$slug,'name'=>(string)$row['name'],'order'=>99,'scopes'=>[]];
+            $code=(string)$row['code'];
+            $projects[$slug]['scopes'][$code]??=[];
+            $pair=['head_id'=>(string)$row['erp_head_id'],'subhead_id'=>(string)$row['erp_subhead_id']];
+            $projects[$slug]['scopes'][$code][$pair['head_id'].':'.$pair['subhead_id']]=$pair;
+        }
+        $payloads=$this->read('projects');
+        foreach($projects as$slug=>&$project){
+            $payload=$payloads[$slug]??[];
+            $project['name']=(string)($payload['name']??$project['name']);
+            $project['order']=is_numeric($payload['order']??null)?(int)$payload['order']:99;
+            foreach($project['scopes']as$code=>$pairs){
+                $pairs=array_values($pairs);
+                usort($pairs,static fn($a,$b)=>[(int)$a['head_id'],(int)$a['subhead_id']]<=>[(int)$b['head_id'],(int)$b['subhead_id']]);
+                $project['scopes'][$code]=$pairs;
+            }
+        }
+        unset($project);
+        uasort($projects,static fn($a,$b)=>[(int)$a['order'],mb_strtolower($a['name']),$a['slug']]<=>[(int)$b['order'],mb_strtolower($b['name']),$b['slug']]);
+        return array_values($projects);
+    }
     /** Local PDO supplies ERP connection/mapping metadata only; metrics come from authenticated ERP APIs. */
     public function marketSnapshot(array $filters=[]): array
     {
